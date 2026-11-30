@@ -353,7 +353,7 @@ if(FBON){firebase.initializeApp(FB);let un=[];
    un.push(DB.collection("crm_config").doc("personalizacao").onSnapshot(s=>{applyCfg(s.exists?s.data():{});render()},er));
    un.push(DB.collection("crm_usuarios").onSnapshot(s=>{S.usuarios=s.docs.map(x=>x.data());render()},er))
   }).catch(async()=>{await firebase.auth().signOut();$("lerr").textContent="Não foi possível verificar seu acesso. Verifique as regras do Firestore.";});
-  $("msg").textContent="Dados compartilhados: todas as pessoas com login veem as mesmas informações em tempo real."})}
+  $("msg").textContent=""})}
 else{$("msg").textContent="Modo local: os dados ficam salvos só neste navegador.";$("who").textContent="⚠ Modo local (sem login)"}
 
 let adminTab='funis', adminDirty=false;
