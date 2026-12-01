@@ -176,8 +176,42 @@ function normReg(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036
 let indiceBusca=[], indicePronto=false, indiceErro=false;
 function dadosIndice(x){return {nome:x.nome||'',respUid:x.respUid||'',resp:x.resp||'',etapa:x.etapa||''};}
 function listaBuscaCompartilhada(){const m=new Map(indiceBusca.map(x=>[x.id,x]));S.contatos.forEach(x=>m.set(x.id,x));return [...m.values()];}
-let filaIndice=Promise.resolve();
-function sincronizarIndice(docs,gestor){const db=DB,uid=ME.uid;filaIndice=filaIndice.catch(()=>{}).then(async()=>{if(!db||DB!==db||ME.uid!==uid)return;try{const col=db.collection('crm_indice_busca');const snap=await (gestor?col:col.where('respUid','==',uid)).get();if(DB!==db||ME.uid!==uid)return;const antigos=new Map(snap.docs.map(d=>[d.id,d.data()]));let falhas=0;for(const d of docs){if(DB!==db||ME.uid!==uid)return;const x=d.data();if(x.arquivadoRetorno)continue;const v=dadosIndice(x),a=antigos.get(d.id);if(!a||Object.keys(v).some(k=>v[k]!==a[k])){try{await col.doc(d.id).set(v);}catch(e){falhas++;console.warn('Índice de pesquisa:',d.id,e);}}}if(gestor){for(const id of antigos.keys()){if(DB!==db||ME.uid!==uid)return;if(docs.some(d=>d.id===id&&!d.data().arquivadoRetorno))continue;try{const atual=await db.collection('crm_contatos').doc(id).get();if(!atual.exists||atual.data().arquivadoRetorno)await col.doc(id).delete();}catch(e){falhas++;console.warn('Índice de pesquisa:',id,e);}}}if(falhas&&gestor)$('msg').textContent='Pesquisa compartilhada: '+falhas+' registro(s) não sincronizados. Consulte o console do navegador.';}catch(e){console.warn('Índice de pesquisa:',e);if(gestor&&DB===db)$('msg').textContent='Não foi possível sincronizar a pesquisa compartilhada.';}});}
+let filaIndice=Promise.resolve(), indiceTimer=null, indicePendencia=null, indiceServidor=false, indiceGeracao=0;
+function sincronizarIndice(docs,gestor){
+ indicePendencia={docs,gestor,db:DB,uid:ME.uid,geracao:indiceGeracao};
+ agendarIndice();
+}
+function agendarIndice(){
+ if(!indiceServidor||!indicePendencia)return;
+ clearTimeout(indiceTimer);
+ indiceTimer=setTimeout(()=>{
+ const p=indicePendencia;indicePendencia=null;
+ if(!p)return;
+ filaIndice=filaIndice.catch(()=>{}).then(async()=>{
+ const {docs,gestor,db,uid,geracao}=p;
+ const ativo=()=>DB===db&&ME.uid===uid&&indiceGeracao===geracao;
+ if(!ativo()||!indiceServidor)return;
+ const col=db.collection('crm_indice_busca');
+ const antigos=new Map(indiceBusca.map(x=>[x.id,x]));
+ const atuais=new Map(docs.map(d=>[d.id,d.data()]));
+ let falhas=0;
+ for(const [id,x] of atuais){
+ if(!ativo())return;
+ if(x.arquivadoRetorno)continue;
+ const v=dadosIndice(x),a=antigos.get(id);
+ if(!a||Object.keys(v).some(k=>v[k]!==a[k])){
+ try{await col.doc(id).set(v);}catch(e){falhas++;console.warn('Índice de pesquisa:',id,e);if(e.code==='resource-exhausted')break;}
+ }
+ }
+ if(gestor&&!falhas){for(const id of antigos.keys()){
+ if(!ativo())return;
+ if(atuais.has(id)&&!atuais.get(id).arquivadoRetorno)continue;
+ try{const atual=await db.collection('crm_contatos').doc(id).get();if(!atual.exists||atual.data().arquivadoRetorno)await col.doc(id).delete();}catch(e){falhas++;console.warn('Índice de pesquisa:',id,e);if(e.code==='resource-exhausted')break;}
+ }}
+ if(falhas&&gestor&&ativo())$('msg').textContent='Pesquisa compartilhada: sincronização incompleta. Verifique a conexão e a cota do Firebase.';
+ });
+ },1500);
+}
 
 function nomeRespBusca(x){return (S.usuarios||[]).find(u=>u.uid===x.respUid)?.nome||x.resp||'Não identificado';}
 function buscaFunil(x,q){q=normReg(q);if(!q)return true;const digits=q.replace(/\D/g,'');return [x.nome,x.pessoa,x.email].some(v=>normReg(v).includes(q))||(/^[\d\s()+.-]+$/.test(q)&&digits&&[x.tel,x.telefone].some(v=>String(v||'').replace(/\D/g,'').includes(digits)));}
@@ -369,7 +403,7 @@ async function migrarCRM(inp){if(ME.papel!=="gestor"||!DB)return;const f=inp.fil
 
 if(FBON){firebase.initializeApp(FB);let un=[];
  firebase.auth().setPersistence(firebase.auth.Auth.Persistence.SESSION).catch(()=>{});let it,lastActivity=0;const idleLimit=5*60*60*1000;const checkIdle=()=>{clearTimeout(it);if(!DB)return;const remaining=idleLimit-(Date.now()-lastActivity);if(remaining<=0){firebase.auth().signOut().then(()=>{$("lerr").textContent="Sessão encerrada após 5 horas de inatividade. Entre novamente."}).catch(()=>{it=setTimeout(checkIdle,30000)});return}it=setTimeout(checkIdle,remaining)};const rs=()=>{if(!DB)return;if(Date.now()-lastActivity>=idleLimit){checkIdle();return}lastActivity=Date.now();checkIdle()};["click","keydown","touchstart","pointermove","scroll"].forEach(e=>addEventListener(e,rs,{passive:true,capture:true}));document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkIdle()});
- firebase.auth().onAuthStateChanged(u=>{un.forEach(f=>f());un=[];
+ firebase.auth().onAuthStateChanged(u=>{un.forEach(f=>f());un=[];clearTimeout(indiceTimer);indicePendencia=null;indiceServidor=false;indiceGeracao++;indiceBusca=[];indicePronto=false;indiceErro=false;
   if(!u){indiceBusca=[];indicePronto=false;indiceErro=false;clearTimeout(it);lastActivity=0;historicoExclusoes=[];leadsSDR=[];retSDR=[];sdrNav(false,false);view="dash";alertasAtivos=false;avisados.clear();$("alertasCRM")?.remove();applyCfg({});DB=null;S={contatos:[],reunioes:[],arquivos:[],usuarios:[]};render();$("lo").style.display="flex";$("so").classList.add("hide");return}
   $("lp").value="";const fs=firebase.firestore();
   fs.collection("crm_usuarios").doc(u.uid).get().then(d=>{
@@ -380,8 +414,8 @@ if(FBON){firebase.initializeApp(FB);let un=[];
    if(d.data().ativo===false){alert("Seu acesso está desativado. Fale com o gestor.");firebase.auth().signOut();return}
    $("lo").style.display="none";$("so").classList.remove("hide");ME=d.data();DB=fs;lastActivity=Date.now();checkIdle();if(ME.codigo&&ME.papel=="gestor")DB.collection("crm_usuarios").doc(ME.uid).update({codigo:firebase.firestore.FieldValue.delete()}).catch(()=>{});const G=ME.papel=="gestor";$("who").textContent=ME.nome+" · "+(G?"Gestor":ME.papel==="sdr"?"SDR":"Atendente");document.body.classList.toggle("nog",!G);$("gb").classList.toggle("hide",!G);sdrNav(G||ME.papel==="sdr",ME.papel==="sdr");if(ME.papel==="sdr")view="sdr";
    const q=c=>G?DB.collection("crm_"+c):DB.collection("crm_"+c).where("respUid","==",ME.uid),er=()=>{$("msg").textContent="Não foi possível carregar os dados. Verifique a conexão e as regras do Firestore."};
-   if(ME.papel!=="sdr")["contatos","reunioes","arquivos"].forEach(c=>un.push(q(c).onSnapshot(s=>{S[c]=s.docs.map(x=>x.data()).filter(x=>c!=="contatos"||!x.arquivadoRetorno);if(c==="contatos"){avisarDistribuicao();sincronizarIndice(s.docs,G);}render()},er)));if(G||ME.papel==="sdr")un.push((G?DB.collection("crm_sdr"):DB.collection("crm_sdr").where("sdrUid","==",ME.uid)).onSnapshot(s=>{const todos=s.docs.map(d=>({...d.data(),id:d.id}));retSDR=todos.filter(x=>x.registroRetorno===true);leadsSDR=todos.filter(x=>!x.registroRetorno&&!x.arquivadoRetorno);render()},er));
-   if(ME.papel!=="sdr")un.push(DB.collection("crm_indice_busca").onSnapshot(s=>{indiceBusca=s.docs.map(d=>({...d.data(),id:d.id}));indicePronto=true;indiceErro=false;const el=$('resultadosBuscaFunil');if(el)el.innerHTML=resultadosBuscaFunil();},e=>{indiceErro=true;const el=$('resultadosBuscaFunil');if(el)el.innerHTML=resultadosBuscaFunil();}));
+   if(ME.papel!=="sdr")["contatos","reunioes","arquivos"].forEach(c=>un.push(q(c).onSnapshot({includeMetadataChanges:true},s=>{S[c]=s.docs.map(x=>x.data()).filter(x=>c!=="contatos"||!x.arquivadoRetorno);if(c==="contatos"){avisarDistribuicao();if(!s.metadata.fromCache&&!s.metadata.hasPendingWrites)sincronizarIndice(s.docs,G);}render()},er)));if(G||ME.papel==="sdr")un.push((G?DB.collection("crm_sdr"):DB.collection("crm_sdr").where("sdrUid","==",ME.uid)).onSnapshot(s=>{const todos=s.docs.map(d=>({...d.data(),id:d.id}));retSDR=todos.filter(x=>x.registroRetorno===true);leadsSDR=todos.filter(x=>!x.registroRetorno&&!x.arquivadoRetorno);render()},er));
+   if(ME.papel!=="sdr")un.push(DB.collection("crm_indice_busca").onSnapshot({includeMetadataChanges:true},s=>{indiceBusca=s.docs.map(d=>({...d.data(),id:d.id}));indicePronto=true;indiceErro=false;if(!s.metadata.fromCache&&!s.metadata.hasPendingWrites){indiceServidor=true;agendarIndice();}const el=$('resultadosBuscaFunil');if(el)el.innerHTML=resultadosBuscaFunil();},e=>{indiceErro=true;const el=$('resultadosBuscaFunil');if(el)el.innerHTML=resultadosBuscaFunil();}));
    if(G)un.push(DB.collection("crm_exclusoes").onSnapshot(s=>{historicoExclusoes=s.docs.map(d=>({...d.data(),id:d.id}));render()},er));
    un.push(DB.collection("crm_config").doc("personalizacao").onSnapshot(s=>{applyCfg(s.exists?s.data():{});render()},er));
    un.push(DB.collection("crm_usuarios").onSnapshot(s=>{S.usuarios=s.docs.map(x=>x.data());render()},er))
