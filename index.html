@@ -223,7 +223,7 @@ function nmAbrirIndice(){
  try{un.push(nmWatch('crm_indice_busca',db.collection('crm_indice_busca'),{includeMetadataChanges:true},s=>{
  if(g!==indiceGeracao)return;indiceBusca=s.docs.map(d=>({...d.data(),id:d.id}));indicePronto=true;indiceErro=false;
  if(!s.metadata.fromCache&&!s.metadata.hasPendingWrites){indiceServidor=true;agendarIndice();nmIndiceResolver?.(true);nmIndiceResolver=null;}atualizar();
- },erro));}catch(e){erro();}
+ },erro));}catch(e){console.warn("Falha ao abrir índice compartilhado:",e);erro();}
  return espera;
 }
 // Preserve index updates even when the shared search has not been opened.
@@ -528,7 +528,8 @@ function nmWatch(label,ref,...args){if(!nmReadDebug)return ref.onSnapshot(...arg
 function nmGet(label,ref,...args){if(!nmReadDebug)return ref.get(...args);const r=nmReadRow(label);r.consultas++;return ref.get(...args).then(s=>{nmReadRecord(label,s);return s},e=>{r.erros++;throw e})}
 if(nmReadDebug){window.nmLeituras=()=>{const rows=[...nmReadStats].map(([origem,r])=>({origem,...r}));console.table(rows);return rows};window.nmLeiturasCSV=()=>{const rows=window.nmLeituras();const csv=['origem;consultas;ativos;servidor;cache;eventos;erros',...rows.map(r=>Object.values(r).join(';'))].join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='nowmed-leituras.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};console.info('NowMed diagnóstico: nmLeituras() ou nmLeiturasCSV()');}
 
-if(FBON){firebase.initializeApp(FB);let un=[];
+let un=[];
+if(FBON){firebase.initializeApp(FB);
  firebase.auth().setPersistence(firebase.auth.Auth.Persistence.SESSION).catch(()=>{});let it,lastActivity=0;const idleLimit=5*60*60*1000;const checkIdle=()=>{clearTimeout(it);if(!DB)return;const remaining=idleLimit-(Date.now()-lastActivity);if(remaining<=0){firebase.auth().signOut().then(()=>{$("lerr").textContent="Sessão encerrada após 5 horas de inatividade. Entre novamente."}).catch(()=>{it=setTimeout(checkIdle,30000)});return}it=setTimeout(checkIdle,remaining)};const rs=()=>{if(!DB)return;if(Date.now()-lastActivity>=idleLimit){checkIdle();return}lastActivity=Date.now();checkIdle()};["click","keydown","touchstart","pointermove","scroll"].forEach(e=>addEventListener(e,rs,{passive:true,capture:true}));document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkIdle()});
  firebase.auth().onAuthStateChanged(u=>{nmUsuariosServidor=false;un.forEach(f=>f());un=[];clearTimeout(indiceTimer);indicePendencia=null;indiceServidor=false;indiceGeracao++;nmIndiceResolver?.(false);nmIndiceResolver=null;nmIndiceAtivo=false;nmIndiceEspera=null;nmRespBase=null;nmGestorBase=null;nmGestorPendentes=new Map();nmGestorBusy=false;indiceBusca=[];indicePronto=false;indiceErro=false;
   if(!u){indiceBusca=[];indicePronto=false;indiceErro=false;clearTimeout(it);lastActivity=0;historicoExclusoes=[];leadsSDR=[];retSDR=[];sdrNav(false,false);view="dash";alertasAtivos=false;avisados.clear();$("alertasCRM")?.remove();applyCfg({});DB=null;S={contatos:[],reunioes:[],arquivos:[],usuarios:[]};render();$("lo").style.display="flex";$("so").classList.add("hide");return}
